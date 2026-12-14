@@ -85,4 +85,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    # Re-import under the package name so the model pickles as
+    # complaintrouter.baseline.TfidfLogReg, not __main__.TfidfLogReg.
+    from complaintrouter.baseline import main
     main()
