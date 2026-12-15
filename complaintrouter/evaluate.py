@@ -1,6 +1,7 @@
 """Evaluate and compare runs: macro-F1, calibration, automatic-routing share.
 
     python -m complaintrouter.evaluate runs/baseline runs/distilbert runs/modernbert --out reports
+    python -m complaintrouter.evaluate --target-precision 0.9 --out reports/p90   # default runs
 
 For each run it:
   * fits the temperature on validation logits (temperature scaling),
@@ -26,6 +27,16 @@ from complaintrouter.io import load_predictions
 from complaintrouter.labels import LABELS
 
 
+def macro_f1(y_true: np.ndarray, y_pred: np.ndarray) -> float:
+    """Macro-F1 over the classes present in y_true.
+
+    The class set comes from the labels only, so every model scored on the same split is
+    averaged over the same classes. Predicting a class absent from y_true still costs
+    precision of the classes it was taken from, but adds no extra 0 to the average.
+    """
+    return float(f1_score(y_true, y_pred, labels=np.unique(y_true), average="macro", zero_division=0))
+
+
 def evaluate_run(run_dir: Path, target_precision: float = 0.95) -> dict:
     val_logits, val_labels = load_predictions(run_dir, "val")
     test_logits, test_labels = load_predictions(run_dir, "test")
@@ -47,13 +58,13 @@ def evaluate_run(run_dir: Path, target_precision: float = 0.95) -> dict:
         "threshold": routing_val.threshold,
         "target_precision": target_precision,
         "val": {
-            "macro_f1": f1_score(val_labels, val_p.argmax(1), average="macro"),
+            "macro_f1": macro_f1(val_labels, val_p.argmax(1)),
             "auto_coverage": routing_val.coverage,
             "auto_precision": routing_val.precision,
         },
         "test": {
             "n": int(len(test_labels)),
-            "macro_f1": f1_score(test_labels, test_pred, average="macro"),
+            "macro_f1": macro_f1(test_labels, test_pred),
             "accuracy": accuracy_score(test_labels, test_pred),
             "nll_raw": nll(test_logits, test_labels),
             "nll_calibrated": nll(test_logits, test_labels, temperature),
@@ -133,7 +144,9 @@ def comparison_table(results: list[dict]) -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("runs", nargs="+", type=Path)
+    ap.add_argument("runs", nargs="*", type=Path,
+                    default=[Path("runs/baseline"), Path("runs/distilbert"), Path("runs/modernbert")],
+                    help="run folders (default: runs/baseline runs/distilbert runs/modernbert)")
     ap.add_argument("--out", type=Path, default=Path("reports"))
     ap.add_argument("--target-precision", type=float, default=0.95)
     ap.add_argument("--no-plots", action="store_true")

@@ -4,7 +4,7 @@ import numpy as np
 
 from complaintrouter.baseline import TfidfLogReg
 from complaintrouter.data.prepare import prepare
-from complaintrouter.evaluate import comparison_table, evaluate_run, make_plots
+from complaintrouter.evaluate import comparison_table, evaluate_run, macro_f1, make_plots
 from complaintrouter.io import load_split, save_predictions
 from complaintrouter.labels import LABELS
 
@@ -45,3 +45,10 @@ def test_comparison_reports_gain_over_baseline(tmp_path):
         results.append(evaluate_run(run))
     table = comparison_table(results)
     assert "modernbert: +" in table
+
+
+def test_macro_f1_uses_the_same_classes_for_every_model():
+    y = np.array([0, 0, 1, 1])
+    assert macro_f1(y, np.array([0, 0, 1, 1])) == 1.0
+    # Predicting class 4, absent from y, costs recall of class 1 but adds no 0 to the average.
+    assert abs(macro_f1(y, np.array([0, 0, 1, 4])) - (1.0 + 2 / 3) / 2) < 1e-9

@@ -6,4 +6,7 @@
 #SBATCH --output=logs/%x-%j.out
 # CPU only: calibration, thresholds, plots and the comparison table.
 source slurm/common.sh
-python -m complaintrouter.evaluate ${@:-runs/baseline runs/distilbert runs/modernbert} --out reports
+# Run folders default to runs/baseline, runs/distilbert and runs/modernbert (set in evaluate.py),
+# so options alone keep them: sbatch slurm/evaluate.sh --target-precision 0.9 --out reports/p90
+# --out reports comes first so an --out passed to the script overrides it.
+python -m complaintrouter.evaluate --out reports "$@"
