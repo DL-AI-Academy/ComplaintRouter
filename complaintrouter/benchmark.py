@@ -13,9 +13,9 @@ import time
 from pathlib import Path
 
 import numpy as np
-from sklearn.metrics import f1_score
 
 from complaintrouter.calibration import apply_threshold, ece, softmax
+from complaintrouter.evaluate import macro_f1
 from complaintrouter.inference import ComplaintRouter
 from complaintrouter.io import load_split
 
@@ -68,7 +68,7 @@ def main() -> None:
         "latency_ms": {"mean": float(lat.mean()), "p50": float(np.percentile(lat, 50)),
                        "p95": float(np.percentile(lat, 95)), "max": float(lat.max()), "n": int(len(lat))},
         "meets_latency_target": bool(np.percentile(lat, 50) < args.target_ms),
-        "test": {"n": len(texts), "macro_f1": float(f1_score(labels, probs.argmax(1), average="macro")),
+        "test": {"n": len(texts), "macro_f1": macro_f1(labels, probs.argmax(1)),
                  "ece": ece(probs, labels), "auto_coverage": routing.coverage, "auto_precision": routing.precision},
     }
     (args.model_dir / f"benchmark_{Path(args.model_file).stem}.json").write_text(json.dumps(report, indent=2))
