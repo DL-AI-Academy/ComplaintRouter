@@ -4,11 +4,12 @@
 
 Needs <run>/final (from complaintrouter.train) and <run>/metrics.json (from
 complaintrouter.evaluate, which holds the temperature and routing threshold).
+Validation data is used to recalibrate temperature and threshold on the exported int8 model.
 The output folder is all the server needs:
     model.onnx            int8 model (the fp32 one is kept as model_fp32.onnx unless --drop-fp32)
     tokenizer.json        fast tokenizer, used without transformers/torch
     router_config.json    labels, max length, temperature, threshold
-    export_report.json    fp32-vs-torch and int8-vs-fp32 checks on validation complaints
+    export_report.json    int8 calibration and fp32-vs-torch/int8-vs-fp32 validation checks
 """
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ import numpy as np
 import torch
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
+from complaintrouter.calibration import choose_threshold, fit_temperature, softmax
 from complaintrouter.labels import DISPLAY_NAMES, LABELS
 
 
@@ -73,36 +75,64 @@ def write_config(run: Path, out: Path) -> dict:
     return cfg
 
 
-def check(run: Path, out: Path, data: Path, n: int) -> dict:
-    """Compare ONNX fp32 to torch, and int8 to fp32, on n validation complaints."""
+def check(run: Path, out: Path, data: Path, n: int, target_precision: float) -> dict:
+    """Recalibrate int8 on all validation data and compare exports on up to n examples."""
     from complaintrouter.inference import ComplaintRouter
     from complaintrouter.io import load_split
 
-    df = load_split(data, "val", limit=n)
+    df = load_split(data, "val")
     texts, labels = df["text"].tolist(), df["label_id"].to_numpy()
     r32 = ComplaintRouter(out, model_file="model_fp32.onnx")
     r8 = ComplaintRouter(out, model_file="model.onnx")
-    l32, l8 = r32.logits(texts), r8.logits(texts)
 
-    tok = AutoTokenizer.from_pretrained(run / "final")
-    model = AutoModelForSequenceClassification.from_pretrained(run / "final").eval()
-    lt = []
-    with torch.no_grad():
-        for i in range(0, len(texts), 32):
-            enc = tok(texts[i:i + 32], truncation=True, max_length=r32.max_length, padding=True, return_tensors="pt")
-            lt.append(model(**enc).logits.float().numpy())
-    lt = np.concatenate(lt)
+    int8_logits = r8.logits(texts)
+    temperature = fit_temperature(int8_logits, labels)
+    int8_probs = softmax(int8_logits, temperature)
+    routing = choose_threshold(int8_probs.max(1), int8_probs.argmax(1) == labels, target_precision)
+
+    config_path = out / "router_config.json"
+    config = json.loads(config_path.read_text())
+    config.update({"temperature": temperature, "threshold": routing.threshold,
+                   "target_precision": target_precision})
+    config_path.write_text(json.dumps(config, indent=2))
+
+    check_df = load_split(data, "val", limit=n) if n else df.iloc[0:0]
+    check_texts = check_df["text"].tolist()
+    check_labels = check_df["label_id"].to_numpy()
     report = {
-        "n": len(texts),
-        "fp32_vs_torch_max_abs_diff": float(np.abs(l32 - lt).max()),
-        "fp32_vs_torch_argmax_agreement": float((l32.argmax(1) == lt.argmax(1)).mean()),
-        "int8_vs_fp32_argmax_agreement": float((l8.argmax(1) == l32.argmax(1)).mean()),
-        "accuracy_torch": float((lt.argmax(1) == labels).mean()),
-        "accuracy_fp32": float((l32.argmax(1) == labels).mean()),
-        "accuracy_int8": float((l8.argmax(1) == labels).mean()),
+        "n": len(check_texts),
+        "int8_calibration": {
+            "n": len(texts),
+            "temperature": temperature,
+            "threshold": routing.threshold,
+            "target_precision": target_precision,
+            "auto_coverage": routing.coverage,
+            "auto_precision": routing.precision if routing.n_auto else None,
+            "n_auto": routing.n_auto,
+            "target_met": routing.n_auto > 0 and routing.precision >= target_precision,
+        },
         "size_mb_fp32": (out / "model_fp32.onnx").stat().st_size / 1e6,
         "size_mb_int8": (out / "model.onnx").stat().st_size / 1e6,
     }
+    if check_texts:
+        l32, l8 = r32.logits(check_texts), r8.logits(check_texts)
+        tok = AutoTokenizer.from_pretrained(run / "final")
+        model = AutoModelForSequenceClassification.from_pretrained(run / "final").eval()
+        lt = []
+        with torch.no_grad():
+            for i in range(0, len(check_texts), 32):
+                enc = tok(check_texts[i:i + 32], truncation=True, max_length=r32.max_length, padding=True,
+                          return_tensors="pt")
+                lt.append(model(**enc).logits.float().numpy())
+        lt = np.concatenate(lt)
+        report.update({
+            "fp32_vs_torch_max_abs_diff": float(np.abs(l32 - lt).max()),
+            "fp32_vs_torch_argmax_agreement": float((l32.argmax(1) == lt.argmax(1)).mean()),
+            "int8_vs_fp32_argmax_agreement": float((l8.argmax(1) == l32.argmax(1)).mean()),
+            "accuracy_torch": float((lt.argmax(1) == check_labels).mean()),
+            "accuracy_fp32": float((l32.argmax(1) == check_labels).mean()),
+            "accuracy_int8": float((l8.argmax(1) == check_labels).mean()),
+        })
     (out / "export_report.json").write_text(json.dumps(report, indent=2))
     return report
 
@@ -112,7 +142,8 @@ def main() -> None:
     ap.add_argument("--run", type=Path, required=True)
     ap.add_argument("--out", type=Path, default=Path("models/router"))
     ap.add_argument("--data", type=Path, default=Path("data/processed"))
-    ap.add_argument("--check-n", type=int, default=1000, help="validation complaints to check (0 = skip)")
+    ap.add_argument("--check-n", type=int, default=1000,
+                    help="validation complaints for export comparisons (0 = skip comparisons; calibration still uses all)")
     ap.add_argument("--opset", type=int, default=17)
     ap.add_argument("--drop-fp32", action="store_true")
     args = ap.parse_args()
@@ -121,9 +152,10 @@ def main() -> None:
     cfg = write_config(args.run, args.out)
     fp32 = export(args.run, args.out, args.opset)
     quantize(fp32, args.out / "model.onnx")
+    report = check(args.run, args.out, args.data, args.check_n, cfg["target_precision"])
+    cfg = json.loads((args.out / "router_config.json").read_text())
     print(f"exported {cfg['base_model']} -> {args.out} (T={cfg['temperature']:.3f}, threshold={cfg['threshold']:.3f})")
-    if args.check_n:
-        print(json.dumps(check(args.run, args.out, args.data, args.check_n), indent=2))
+    print(json.dumps(report, indent=2))
     if args.drop_fp32:
         fp32.unlink()
     shutil.copy(args.run / "metrics.json", args.out / "metrics.json")

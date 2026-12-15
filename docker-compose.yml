@@ -4,6 +4,7 @@ services:
     image: complaintrouter
     ports: ["8000:8000"]
   ui:
+    build: .
     image: complaintrouter
     depends_on: [api]
     environment:

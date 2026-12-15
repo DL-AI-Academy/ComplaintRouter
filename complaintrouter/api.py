@@ -9,7 +9,7 @@ import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from complaintrouter import __version__
 
@@ -19,6 +19,13 @@ MAX_BATCH = 64
 
 class RouteRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=MAX_CHARS, description="complaint narrative")
+
+    @field_validator("text")
+    @classmethod
+    def text_must_not_be_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("complaint narrative must not be blank")
+        return value
 
 
 class BatchRequest(BaseModel):
@@ -71,6 +78,8 @@ def _router():
 @app.get("/health")
 def health():
     r = state["router"]
+    if r is None:
+        raise HTTPException(503, f"model not loaded: {state['error']}")
     return {"status": "ok" if r else "no_model", "version": __version__, "error": state["error"],
             "base_model": r.config.get("base_model") if r else None,
             "threshold": r.threshold if r else None}

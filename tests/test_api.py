@@ -46,6 +46,7 @@ def test_batch_and_validation(client):
     r = client.post("/route/batch", json={"texts": ["card issue", "escrow"]})
     assert [x["decision"] for x in r.json()] == ["auto", "human"]
     assert client.post("/route", json={"text": ""}).status_code == 422
+    assert client.post("/route", json={"text": "  "}).status_code == 422
     assert client.post("/route/batch", json={"texts": ["ok", "  "]}).status_code == 422
 
 
@@ -53,5 +54,5 @@ def test_503_without_model(monkeypatch):
     monkeypatch.setitem(api.state, "router", None)
     monkeypatch.setattr(api, "load_router", lambda: (_ for _ in ()).throw(FileNotFoundError("no model")))
     with TestClient(api.app) as c:
-        assert c.get("/health").json()["status"] == "no_model"
+        assert c.get("/health").status_code == 503
         assert c.post("/route", json={"text": "hello"}).status_code == 503
