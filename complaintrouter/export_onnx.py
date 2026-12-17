@@ -49,10 +49,10 @@ def export(run: Path, out: Path, opset: int = 17) -> Path:
 
 def quantize(fp32: Path, int8: Path) -> None:
     from onnxruntime.quantization import QuantType, quantize_dynamic
-    # Per-channel MatMul weights only: per-tensor scales and int8 Gather/embedding tables cost
+    # Per-channel MatMul/Gemm weights only: per-tensor scales and int8 Gather/embedding tables cost
     # ModernBERT ~20 points of accuracy, while the MatMuls hold almost all the weights anyway.
     quantize_dynamic(str(fp32), str(int8), weight_type=QuantType.QInt8, per_channel=True,
-                     op_types_to_quantize=["MatMul"])
+                     op_types_to_quantize=["MatMul", "Gemm"], extra_options={"MatMulConstBOnly": True})
 
 
 def write_config(run: Path, out: Path) -> dict:
