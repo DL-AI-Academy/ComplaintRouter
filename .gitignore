@@ -20,3 +20,7 @@ __pycache__/
 
 # Course documents stay local (team manual, idea submission, access file).
 docs/
+
+# Jupyter autosaves and logs from jobs submitted inside slurm/.
+.ipynb_checkpoints/
+/slurm/logs/
