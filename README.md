@@ -77,6 +77,9 @@ The times are estimates from the proposal.
   JOB=$(sbatch --parsable slurm/train_distilbert.sh)
   sbatch --dependency=afterany:$JOB slurm/train_modernbert.sh
   ```
+- **Runs trained before the prediction-order fix** wrote val/test logits that don't line up with
+  the labels. Rewrite them with `sbatch slurm/repredict.sh runs/distilbert runs/modernbert`
+  (debug slice, < 30 min), then rerun step 6.
 - **If a training job ends as `TIMEOUT`** (8-hour limit), submit the same script again. It
   resumes from the last checkpoint in `runs/<name>/checkpoints` (saved every 2000 steps).
 - **Budget:** the plan is ~10 GPU-hours of the team's 145 h.

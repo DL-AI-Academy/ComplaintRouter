@@ -25,6 +25,7 @@ from transformers.trainer_utils import get_last_checkpoint
 
 from complaintrouter.io import load_split, save_predictions
 from complaintrouter.labels import ID2LABEL, LABEL2ID, LABELS
+from complaintrouter.repredict import predict_logits
 
 
 class WeightedTrainer(Trainer):
@@ -97,7 +98,6 @@ def main() -> None:
     test_df = load_split(args.data, "test")
     train_ds = to_dataset(train_df, tokenizer, args.max_length)
     val_ds = to_dataset(val_df, tokenizer, args.max_length)
-    test_ds = to_dataset(test_df, tokenizer, args.max_length)
     eval_ds = val_ds.shuffle(seed=0).select(range(min(args.eval_limit, len(val_ds))))
 
     class_weights = None
@@ -153,9 +153,10 @@ def main() -> None:
     summary = {"model": args.model, "train_size": len(train_df), "train_seconds_this_job": train_s,
                "peak_gpu_mem_gb": (torch.cuda.max_memory_allocated() / 1e9) if torch.cuda.is_available() else None,
                "args": vars(args)}
-    for split, ds, df in (("val", val_ds, val_df), ("test", test_ds, test_df)):
-        out = trainer.predict(ds)
-        logits = out.predictions[0] if isinstance(out.predictions, tuple) else out.predictions
+    # Not trainer.predict: with group_by_length it can return rows out of split order.
+    for split, df in (("val", val_df), ("test", test_df)):
+        logits = predict_logits(trainer.model, tokenizer, df["text"].tolist(), args.max_length,
+                                args.batch_size * 2)
         save_predictions(args.run, split, logits, df["label_id"].to_numpy(), df["id"].to_numpy())
         summary[split] = compute_metrics((logits, df["label_id"].to_numpy()))
         print(f"{split}: {summary[split]}")
