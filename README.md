@@ -60,7 +60,7 @@ pytest -q                                                              # should 
 | 4 | `sbatch slurm/train_distilbert.sh` | fast GPU slice | ~1.5 h | `runs/distilbert/` |
 | 5 | `sbatch slurm/train_modernbert.sh` | fast GPU slice | ~4 h | `runs/modernbert/` |
 | 6 | `sbatch slurm/evaluate.sh` | CPU | a few min | `reports/comparison.md` + plots |
-| 7 | `sbatch slurm/export.sh runs/modernbert` | CPU | ~15 min | `models/router/` + benchmark results |
+| 7 | `sbatch slurm/export.sh runs/modernbert` | CPU | ~1–2 h | `models/router/` + benchmark results |
 
 The times are estimates from the proposal.
 
