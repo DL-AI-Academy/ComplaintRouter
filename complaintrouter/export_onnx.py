@@ -49,10 +49,15 @@ def export(run: Path, out: Path, opset: int = 17) -> Path:
 
 def quantize(fp32: Path, int8: Path) -> None:
     from onnxruntime.quantization import QuantType, quantize_dynamic
-    # Per-channel MatMul/Gemm weights only: per-tensor scales and int8 Gather/embedding tables cost
-    # ModernBERT ~20 points of accuracy, while the MatMuls hold almost all the weights anyway.
-    quantize_dynamic(str(fp32), str(int8), weight_type=QuantType.QInt8, per_channel=True,
-                     op_types_to_quantize=["MatMul", "Gemm"], extra_options={"MatMulConstBOnly": True})
+    # Chosen with complaintrouter.quant_sweep (ModernBERT, 300 val complaints, fp32 acc 0.850):
+    #   per-channel MatMul + reduce_range   acc 0.843, agrees with fp32 on 94%
+    #   per-tensor MatMul + reduce_range    acc 0.837, 91%
+    #   per-tensor, without reduce_range    acc ~0.62, 66%   (the old default)
+    #   per-channel, without reduce_range   acc 0.000         (garbage)
+    # reduce_range (7-bit weights) avoids int16 overflow in x86 CPUs' u8*s8 kernels without VNNI;
+    # without it the outputs are wrong on such CPUs. Embeddings (Gather) and the Gemm head stay fp32.
+    quantize_dynamic(str(fp32), str(int8), weight_type=QuantType.QInt8, per_channel=True, reduce_range=True,
+                     op_types_to_quantize=["MatMul"], extra_options={"MatMulConstBOnly": True})
 
 
 def write_config(run: Path, out: Path) -> dict:
