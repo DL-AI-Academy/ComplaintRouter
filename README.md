@@ -60,7 +60,7 @@ pytest -q                                                              # should 
 | 4 | `sbatch slurm/train_distilbert.sh` | fast GPU slice | ~1.5 h | `runs/distilbert/` |
 | 5 | `sbatch slurm/train_modernbert.sh` | fast GPU slice | ~4 h | `runs/modernbert/` |
 | 6 | `sbatch slurm/evaluate.sh` | CPU | a few min | `reports/comparison.md` + plots |
-| 7 | `sbatch slurm/export.sh runs/modernbert` | CPU | ~1–2 h | `models/router/` + benchmark results |
+| 7 | `sbatch slurm/export.sh runs/modernbert` | CPU | ~2–4 h | `models/router/` + benchmark results |
 
 The times are estimates from the proposal.
 
@@ -168,7 +168,7 @@ First copy `models/router/` off the server (for example, download it from Jupyte
 
 ```bash
 pip install -e ".[serve]"
-MODEL_DIR=models/router uvicorn complaintrouter.api:app --port 8000
+uvicorn complaintrouter.api:app --port 8000
 curl -X POST localhost:8000/route -H "Content-Type: application/json" \
      -d '{"text": "I was charged twice on my credit card and the bank refused my dispute."}'
 streamlit run app/streamlit_app.py            # uses API_URL if set, else loads the model itself

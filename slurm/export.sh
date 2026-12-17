@@ -2,7 +2,7 @@
 #SBATCH --job-name=cr-export
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=16G
-#SBATCH --time=03:00:00
+#SBATCH --time=08:00:00
 #SBATCH --output=logs/%x-%j.out
 # CPU only: ONNX export + int8 quantisation + checks + CPU benchmark (1 thread).
 source slurm/common.sh
