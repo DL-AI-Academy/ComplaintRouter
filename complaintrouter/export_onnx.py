@@ -4,7 +4,7 @@
 
 Needs <run>/final (from complaintrouter.train) and <run>/metrics.json (from
 complaintrouter.evaluate, which holds the temperature and routing threshold).
-Validation data is used to recalibrate temperature and threshold on the exported int8 model.
+A sample of validation data (--calib-n) recalibrates temperature and threshold on the int8 model.
 The output folder is all the server needs:
     model.onnx            int8 model (the fp32 one is kept as model_fp32.onnx unless --drop-fp32)
     tokenizer.json        fast tokenizer, used without transformers/torch
@@ -49,7 +49,15 @@ def export(run: Path, out: Path, opset: int = 17) -> Path:
 
 def quantize(fp32: Path, int8: Path) -> None:
     from onnxruntime.quantization import QuantType, quantize_dynamic
-    quantize_dynamic(str(fp32), str(int8), weight_type=QuantType.QInt8)
+    # Chosen with complaintrouter.quant_sweep (ModernBERT, 300 val complaints, fp32 acc 0.850):
+    #   per-channel MatMul + reduce_range   acc 0.843, agrees with fp32 on 94%
+    #   per-tensor MatMul + reduce_range    acc 0.837, 91%
+    #   per-tensor, without reduce_range    acc ~0.62, 66%   (the old default)
+    #   per-channel, without reduce_range   acc 0.000         (garbage)
+    # reduce_range (7-bit weights) avoids int16 overflow in x86 CPUs' u8*s8 kernels without VNNI;
+    # without it the outputs are wrong on such CPUs. Embeddings (Gather) and the Gemm head stay fp32.
+    quantize_dynamic(str(fp32), str(int8), weight_type=QuantType.QInt8, per_channel=True, reduce_range=True,
+                     op_types_to_quantize=["MatMul"], extra_options={"MatMulConstBOnly": True})
 
 
 def write_config(run: Path, out: Path) -> dict:
@@ -75,12 +83,12 @@ def write_config(run: Path, out: Path) -> dict:
     return cfg
 
 
-def check(run: Path, out: Path, data: Path, n: int, target_precision: float) -> dict:
-    """Recalibrate int8 on all validation data and compare exports on up to n examples."""
+def check(run: Path, out: Path, data: Path, n: int, target_precision: float, calib_n: int) -> dict:
+    """Recalibrate int8 on up to calib_n validation examples and compare exports on up to n."""
     from complaintrouter.inference import ComplaintRouter
     from complaintrouter.io import load_split
 
-    df = load_split(data, "val")
+    df = load_split(data, "val", limit=calib_n or None)
     texts, labels = df["text"].tolist(), df["label_id"].to_numpy()
     r32 = ComplaintRouter(out, model_file="model_fp32.onnx")
     r8 = ComplaintRouter(out, model_file="model.onnx")
@@ -143,7 +151,9 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=Path("models/router"))
     ap.add_argument("--data", type=Path, default=Path("data/processed"))
     ap.add_argument("--check-n", type=int, default=1000,
-                    help="validation complaints for export comparisons (0 = skip comparisons; calibration still uses all)")
+                    help="validation complaints for export comparisons (0 = skip comparisons)")
+    ap.add_argument("--calib-n", type=int, default=10000,
+                    help="validation complaints for int8 temperature/threshold calibration (0 = all)")
     ap.add_argument("--opset", type=int, default=17)
     ap.add_argument("--drop-fp32", action="store_true")
     args = ap.parse_args()
@@ -152,7 +162,7 @@ def main() -> None:
     cfg = write_config(args.run, args.out)
     fp32 = export(args.run, args.out, args.opset)
     quantize(fp32, args.out / "model.onnx")
-    report = check(args.run, args.out, args.data, args.check_n, cfg["target_precision"])
+    report = check(args.run, args.out, args.data, args.check_n, cfg["target_precision"], args.calib_n)
     cfg = json.loads((args.out / "router_config.json").read_text())
     print(f"exported {cfg['base_model']} -> {args.out} (T={cfg['temperature']:.3f}, threshold={cfg['threshold']:.3f})")
     print(json.dumps(report, indent=2))

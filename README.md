@@ -60,7 +60,8 @@ pytest -q                                                              # should 
 | 4 | `sbatch slurm/train_distilbert.sh` | fast GPU slice | ~1.5 h | `runs/distilbert/` |
 | 5 | `sbatch slurm/train_modernbert.sh` | fast GPU slice | ~4 h | `runs/modernbert/` |
 | 6 | `sbatch slurm/evaluate.sh` | CPU | a few min | `reports/comparison.md` + plots |
-| 7 | `sbatch slurm/export.sh runs/modernbert` | CPU | ~15 min | `models/router/` + benchmark results |
+| 7 | `sbatch slurm/export.sh runs/modernbert` | CPU | ~2–4 h | `models/router/` + benchmark results |
+| 7b | `sbatch slurm/export.sh runs/distilbert models/router_distilbert` | CPU | ~1–2 h | the same for DistilBERT, to compare speed |
 
 The times are estimates from the proposal.
 
@@ -77,6 +78,9 @@ The times are estimates from the proposal.
   JOB=$(sbatch --parsable slurm/train_distilbert.sh)
   sbatch --dependency=afterany:$JOB slurm/train_modernbert.sh
   ```
+- **Runs trained before the prediction-order fix** wrote val/test logits that don't line up with
+  the labels. Rewrite them with `sbatch slurm/repredict.sh runs/distilbert runs/modernbert`
+  (debug slice, < 30 min), then rerun step 6.
 - **If a training job ends as `TIMEOUT`** (8-hour limit), submit the same script again. It
   resumes from the last checkpoint in `runs/<name>/checkpoints` (saved every 2000 steps).
 - **Budget:** the plan is ~10 GPU-hours of the team's 145 h.
@@ -160,21 +164,56 @@ CFPB product names changed over time, so `labels.py` maps them to 11 stable team
 
 ## Serving
 
-First copy `models/router/` off the server (for example, download it from JupyterLab).
-`models/` is git-ignored, so it doesn't come through Git.
+First copy the exported model folder off the server (for example, download it from JupyterLab)
+into `models/` in your local repo. `models/` is git-ignored, so it doesn't come through Git.
+The served model is DistilBERT int8 (`models/router_distilbert/`): it matches ModernBERT int8 on
+macro-F1 at about a third of the latency. Only `model.onnx`, `tokenizer.json` and
+`router_config.json` are needed.
 
+The API and Streamlit look for the model in `MODEL_DIR` (default `models/router`). Run every
+command from the repo root, and set the variables in **each** terminal: PowerShell's `$env:`
+only applies to the terminal you type it in.
+
+Windows PowerShell:
+```powershell
+pip install -e ".[serve]"
+
+# terminal 1: the API
+$env:MODEL_DIR = "models/router_distilbert"
+uvicorn complaintrouter.api:app --port 8000
+
+# terminal 2: the Streamlit page, using the API
+$env:API_URL = "http://localhost:8000"
+streamlit run app/streamlit_app.py
+
+# or, without the API: Streamlit loads the model itself
+$env:MODEL_DIR = "models/router_distilbert"
+streamlit run app/streamlit_app.py
+```
+
+Test the API from PowerShell:
+```powershell
+Invoke-RestMethod -Method Post -Uri http://localhost:8000/route -ContentType "application/json" `
+  -Body '{"text": "I was charged twice on my credit card and the bank refused my dispute."}'
+```
+
+Linux / macOS:
 ```bash
 pip install -e ".[serve]"
-MODEL_DIR=models/router uvicorn complaintrouter.api:app --port 8000
+MODEL_DIR=models/router_distilbert uvicorn complaintrouter.api:app --port 8000
 curl -X POST localhost:8000/route -H "Content-Type: application/json" \
      -d '{"text": "I was charged twice on my credit card and the bank refused my dispute."}'
-streamlit run app/streamlit_app.py            # uses API_URL if set, else loads the model itself
+API_URL=http://localhost:8000 streamlit run app/streamlit_app.py
+```
 
+Docker builds the image from `models/router/` (see the `Dockerfile`), so first copy the model
+you want to serve there, then:
+```bash
 docker compose up --build                     # API on :8000, Streamlit on :8501
 ```
 
-On Windows PowerShell, set the folder with `$env:MODEL_DIR = "models/router"` and drop the
-`MODEL_DIR=...` prefix from the `uvicorn` line.
+If you see `No such file or directory: 'models\router\router_config.json'`, `MODEL_DIR` isn't
+set in that terminal: set it as above, or copy the model folder to `models/router/`.
 
 Response:
 ```json
